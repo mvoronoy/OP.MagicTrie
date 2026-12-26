@@ -1028,18 +1028,17 @@ namespace OP::trie
         *   @param end   Past-the-end sentinel of the input string.
         *   @return      A `StemCompareResult` value that describes the relationship between the
         *                input string and the trie path at the point where the walk stopped:
-        *                - `equals`     – input and trie path are identical.
-        *                - `string_end` – input was exhausted before the stem ended (input is a
-        *                                 proper prefix of a stored key).
-        *                - `stem_end`   – stem was exhausted but input still has characters left
-        *                                 (stored key is a proper prefix of the input).
-        *                - `unequals`   – a character mismatch was found inside a stem.
-        *                - `no_entry`   – the current node has no entry for the consumed byte.
+        *                - `equals`     – input and trie path are identical and end at a value entry.
+        *                - `string_end` – input was exhausted at a proper prefix of a stored key,
+        *                                 either inside a stem or at a child-only entry.
+        *                - `stem_end`   – the current entry was exhausted but input still has
+        *                                 characters left (stored key is a proper prefix of the input).
+        *                - `stem_neq`   – a character mismatch was found inside a stem.
+        *                - `no_entry`   – the current node has no entry for the next input byte.
         */
         template <class AtomIterator>
         StemCompareResult mismatch(iterator& iter, AtomIterator& begin, AtomIterator end) const
         {
-            using node_data_t = typename node_t::NodeData;
             StringMemoryManager string_memory_manager(*_options);
 
             StemCompareResult result = StemCompareResult::equals;
@@ -1050,102 +1049,84 @@ namespace OP::trie
                 iter.push(address(_root));
             }
             else
+            {
                 node_addr = iter.rat().address();
+            }
 
             // Each outer iteration descends one level: consume one byte from the input
             // string as the node-level key, then compare the optional stem stored for
             // that key against the remaining input characters.
-            while (begin != end
-                && !node_addr.is_nil()
-                //&& StemCompareResult::equals == result
-                && OP::utils::any_of<StemCompareResult::equals, StemCompareResult::stem_end>(result)
-                )
+            while (begin != end && !node_addr.is_nil())
             {
-                auto ro_node = 
+                auto ro_node =
                     _options->memory_service().view<node_t>(node_addr);
                 const auto& node = *ro_node;
                 assert(node.magic_word_c == node_t::expected_magic_word);
 
-                // consume one byte as the node-level key ---
                 const atom_t step_key = *begin;
-                const bool has_child = node.has_child(step_key);
-                const bool has_value = node.has_value(step_key);
-                // early-exit when the key byte is absent from this node ---
-                if (!has_value && !has_child) // strongly equivalent to check step_key == current
+                const auto state = node.get_state(step_key);
+                if (state == Terminality::term_no)
                     return StemCompareResult::no_entry;
+
+                const bool has_child = all_set(state, Terminality::term_has_child);
+                const bool has_value = all_set(state, Terminality::term_has_data);
                 ++begin;
 
                 // Record the current position in the iterator (stem size is not yet known).
                 iter.rat(
                     key(step_key),
-                    terminality(
-                        (has_value ? Terminality::term_has_data : Terminality::term_no)
-                        | (has_child ? Terminality::term_has_child : Terminality::term_no)),
+                    terminality(state),
                     node_version(node._version)
                 );
 
 
-                // compare the stem stored for `step_key` against the input
+                // Compare the optional stem and classify the entry in one common path.
                 result = node.rawc(*_options, step_key,
-                    [&](const node_data_t& node_data) -> StemCompareResult
+                    [&](const auto& node_data) -> StemCompareResult
                     {
                         // Keep the child address for the next outer iteration.
                         node_addr = node_data._child;
-                        if (node_data._stem.is_nil())
+                        auto stem_result = StemCompareResult::equals;
+                        if (!node_data._stem.is_nil())
                         {
-                            // If input still has characters the caller must descend further.
-                            return (begin == end) ? StemCompareResult::equals : StemCompareResult::stem_end;
-                        }
-                        //if (begin == end) //redundant, but allows avoid stem reading
-                        //{
-                        //    // Input exhausted exactly at this node level (no stem to compare more).
-                        //    return StemCompareResult::string_end;
-                        //}
-                        // Stem exists: iterate all characters against the input.
-                        StemCompareResult stem_result = StemCompareResult::equals;
-                        const auto consumed_stem_len = string_memory_manager.get(
-                            node_data._stem,
-                            [&](atom_t stem_char) -> bool
-                            {
-                                if (begin == end)
+                            const auto consumed_stem_len = string_memory_manager.get(
+                                node_data._stem,
+                                [&](atom_t stem_char) -> bool
                                 {
-                                    stem_result = StemCompareResult::string_end;
-                                    return false; // stop
-                                }
-                                if (stem_char != *begin)
-                                {
-                                    stem_result = StemCompareResult::stem_neq;
-                                    return false; // stop – character mismatch
-                                }
-                                iter._prefix.push_back(*begin++);
-                                return true;      // continue – characters matched
-                            });
-                        iter.rat(chunk_size_plus(static_cast<vtm::fast_dim_t>(consumed_stem_len)));
-                        if (result == StemCompareResult::string_end && has_value)
-                        {
-                            return StemCompareResult::equals;
+                                    if (begin == end)
+                                    {
+                                        stem_result = StemCompareResult::string_end;
+                                        return false;
+                                    }
+                                    if (stem_char != *begin)
+                                    {
+                                        stem_result = StemCompareResult::stem_neq;
+                                        return false;
+                                    }
+                                    iter._prefix.push_back(stem_char);
+                                    ++begin;
+                                    return true;
+                                });
+                            iter.rat(chunk_size_plus(
+                                static_cast<vtm::fast_dim_t>(consumed_stem_len)));
                         }
 
-                        // Stem was fully consumed without divergence: determine what comes next.
-                        if (stem_result == StemCompareResult::equals)
-                        {
-                            if (begin != end) // begin has been changed in stem
-                                return StemCompareResult::stem_end; // more input remains
-                            if (!has_value)
-                                return StemCompareResult::string_end; // input ended inside a non-terminal
-                            // Both stem and input ended simultaneously at a value node.
-                        }
-                        return stem_result;
+                        if (stem_result != StemCompareResult::equals)
+                            return stem_result;
+                        if (begin != end)
+                            return StemCompareResult::stem_end;
+
+                        // An exhausted input is an exact match only at a value entry.
+                        // A child-only entry represents a proper prefix of stored keys.
+                        return has_value
+                            ? StemCompareResult::equals
+                            : StemCompareResult::string_end;
                     });
 
-                // if the stem was fully consumed and a child exists,
-                //  push the current node onto the iterator stack and
-                //  continue the outer loop with the child node. ---
-                if (result == StemCompareResult::stem_end && has_child)
-                {
-                    iter.push(address(node_addr));
-                    //result = StemCompareResult::equals; //reset for the next cycle
-                }
+                // Only a fully consumed entry with input left can descend further.
+                if (result != StemCompareResult::stem_end || !has_child)
+                    break;
+                iter.push(address(node_addr));
             }
 
             return result;

@@ -494,8 +494,6 @@ namespace
 
     void test_TrieLowerBound_ISSUE002(OP::utest::TestRuntime& tresult, std::shared_ptr<test::ChangeHistoryFactory> mem_change_history)
     {
-        if (1 == 1)
-            return;
         std::shared_ptr<TrieOptions> tmngr1(
             new servants::TrieOptionsImpl(
 
