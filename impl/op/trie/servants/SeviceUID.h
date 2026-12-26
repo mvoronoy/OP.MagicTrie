@@ -10,9 +10,11 @@ namespace OP::trie::servants
     {
         enum
         {
-            trie_header = 0,
-            space_pool_service = 1,
-            alloc_service = 2,
+            trie_header         = 0,
+            space_pool_service  = 1,
+            alloc_service       = 2,
+            trie_root           = 3,
+            user_space          = 4,
             _last_
         };
     };

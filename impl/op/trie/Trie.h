@@ -28,6 +28,9 @@
 
 namespace OP::trie
 {
+    /** 
+     * Change data capture event codes for Trie. 
+     */
     enum class TrieCDC
     {
         /** Number of nodes has been increased.
@@ -74,6 +77,13 @@ namespace OP::trie
 
         virtual ~Trie() = default;
 
+        
+        /** 
+         * \brief Create a new Trie instance with the specified options. 
+         * Note, if the previous Trie instance exists, it will be lost.
+         * \param options Shared pointer to TrieOptions specifying configuration and services.
+         * \return Shared pointer to the newly created Trie instance.
+         */
         static std::shared_ptr<Trie> create_new(std::shared_ptr<TrieOptions> options)
         {
             assert(options->residence_service().root().is_nil());//no previous allocation
@@ -86,7 +96,13 @@ namespace OP::trie
             new_trie->_options->residence_service().set_root(new_trie->_root);
             return new_trie;
         }
-
+        /**
+         * \brief Open an existing Trie instance with the specified options.
+         * Note, the Trie instance must previously exist by a prior call to `create_new`. If not 
+         * method fails with `OP::common::Exception` with code `OP::trie::er_file_open`.
+         * \param options Shared pointer to TrieOptions specifying configuration and services.
+         * \return Shared pointer to the opened Trie instance.
+         */
         static std::shared_ptr<Trie> open(std::shared_ptr<TrieOptions> options)
         {
             auto existing_trie = std::shared_ptr<this_t>(new this_t(std::move(options)));
@@ -96,18 +112,28 @@ namespace OP::trie
             return existing_trie;
         }
 
-        /**Total number of items*/
+        /**
+         * \brief Get the total number of items in the Trie.
+         * \return Total number of items.
+         */
         std::uint64_t size() const
         {
             return _options->residence_service().count();
         }
 
+        /**
+         * \brief Get the current version of the Trie.
+         * \return Trie version.
+         */
         trie_version_t version() const
         {
             return _options->residence_service().version();
         }
 
-        /**Number of allocated nodes*/
+        /**
+         * \brief Get the number of allocated nodes in the Trie.
+         * \return Number of allocated nodes.
+         */
         std::uint64_t nodes_count()
         {
             return _options->residence_service().nodes_allocated();
@@ -411,9 +437,9 @@ namespace OP::trie
 
         /**
         *   Quick check if some string exists in this trie.
-        *   @param containser - string to check. Type must support `std::begin` / `std::end` functions
+        *   @param container - string to check. Type must support `std::begin` / `std::end` functions
         *   @return true if exists exact string matching. Note, if trie contains only `abc`, and you check `ab`
-        *   method returns fals since it is not exact matching
+        *   method returns false since it is not exact matching
         */
         template <class AtomString>
         bool check_exists(const AtomString& container) const
@@ -1031,7 +1057,9 @@ namespace OP::trie
             // that key against the remaining input characters.
             while (begin != end
                 && !node_addr.is_nil()
-                && StemCompareResult::equals == result)
+                //&& StemCompareResult::equals == result
+                && OP::utils::any_of<StemCompareResult::equals, StemCompareResult::stem_end>(result)
+                )
             {
                 auto ro_node = 
                     _options->memory_service().view<node_t>(node_addr);
@@ -1116,7 +1144,7 @@ namespace OP::trie
                 if (result == StemCompareResult::stem_end && has_child)
                 {
                     iter.push(address(node_addr));
-                    result = StemCompareResult::equals; //reset for the next cycle
+                    //result = StemCompareResult::equals; //reset for the next cycle
                 }
             }
 

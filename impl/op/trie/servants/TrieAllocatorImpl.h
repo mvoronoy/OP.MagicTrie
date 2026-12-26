@@ -52,13 +52,12 @@ namespace OP::trie::servants
         : public TrieAllocatorService
         , public opc::DependencyManager< 
             opc::expecting<opu::ThreadPool>(), 
-            opc::expecting<vtm::AppendOnlyMemoryPool>(),
             opc::expecting<vtm::SegmentManager>(),
             opc::expecting<trie::TrieTransactionService>(),
             opc::expecting<trie::TrieResidenceService>(),
             opc::expecting<trie::OpenMode>(),
             opc::expecting<trie::Logging>()//,
-            //opc::or_default_factory(details::make_thread_pool_if_not_specified) 
+            ,opc::or_default_factory(&details::make_thread_pool_if_not_specified) 
           >
     {
         struct FreeBlock
@@ -90,9 +89,14 @@ namespace OP::trie::servants
         
         ~TrieAllocatorServiceImpl()
         {
-            std::unique_lock guard(_background_task_acc);
-            if (_background_task.valid())
-                _background_task.get();
+            {//scope
+                std::unique_lock guard(_background_task_acc);
+                if (_background_task.valid())
+                    _background_task.get();
+            }
+            // To avoid mistakes in destructor order, just do manual destroy
+            _size_index.destroy();
+            _append_pool.reset();
         }
 
         virtual vtm::FarAddress allocate(segment_pos_t expected_size, AllocHint hint) override
@@ -109,7 +113,7 @@ namespace OP::trie::servants
             if(result.is_nil())
             {
                 auto heuristic = heuristic_pre_alloc(real_size, hint);
-                result = resolve<vtm::AppendOnlyMemoryPool>().allocate(heuristic * real_size);
+                result = _append_pool->allocate(heuristic * real_size);
 
                 if( heuristic > 1 )
                 { //allocated more than needed, so deposit items for future use
@@ -175,22 +179,31 @@ namespace OP::trie::servants
         virtual void on_complete() override
         {
             auto& residence = resolve<trie::TrieResidenceService>();
-            if (OpenMode::open == resolve<OpenMode>())
+            auto& thread_pool = resolve<opu::ThreadPool>();
+            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
+
+            if (OpenMode::create == resolve<OpenMode>())
             {
+                auto poll_addr = residence.residence(ServiceUID::user_space);
+                residence.store_residence(*poll_addr, ServiceUID::space_pool_service); //allocate poll service on user space
+                _append_pool = vtm::AppendOnlyMemoryPool::create_new(thread_pool, segment_manager, *poll_addr);
                 _size_index.construct(
-                    resolve<OP::vtm::SegmentManager>(),
-                    resolve<OP::vtm::AppendOnlyMemoryPool>(),
-                    residence.residence(ServiceUID::alloc_service)
-                );
-            }
-            else
-            {
-                _size_index.construct(
-                    resolve<OP::vtm::SegmentManager>(),
-                    resolve<OP::vtm::AppendOnlyMemoryPool>()
+                    segment_manager,
+                    *_append_pool
                 );
                 residence.store_residence(
                     _size_index->root_address(), ServiceUID::alloc_service);
+            }
+            else
+            {
+                auto poll_addr = residence.residence(ServiceUID::space_pool_service); //allocate poll service on user space
+                _append_pool = vtm::AppendOnlyMemoryPool::open(thread_pool, segment_manager, *poll_addr);
+                auto alloc_svc_addr = residence.residence(ServiceUID::alloc_service);
+                _size_index.construct(
+                    segment_manager,
+                    *_append_pool,
+                    *alloc_svc_addr
+                );
             }
 
             auto& transaction_service = resolve<TrieTransactionService>();
@@ -210,8 +223,9 @@ namespace OP::trie::servants
         using unsubscriber_t = typename trie::TrieTransactionService::event_supplier_t::unsubscriber_t;
         using transaction_id_t = typename vtm::TransactionEvent::transaction_id_t;
 
-
+        std::unique_ptr<vtm::AppendOnlyMemoryPool> _append_pool; // Must destruct After _size_index
         OP::MemBuf<size_index_t> _size_index;
+
         std::future<void> _background_task;
         std::mutex _background_task_acc;
         std::array<unsubscriber_t, 2> _tran_unsub; //automatic unsubscribe from events
