@@ -91,7 +91,6 @@ lexico/testGolomb.cpp
 lexico/testLexico.cpp
 
 trie/BitIndexedVector.cpp
-trie/ResidenceManager.cpp
 trie/StringManagerTest.cpp
 trie/testMixedAdapter.cpp
 trie/Trie.cpp
@@ -100,6 +99,7 @@ trie/TrieFixedString.cpp
 trie/TrieMemoryServiceImpl.cpp
 trie/TrieRanges.cpp
 trie/trieValueManager.cpp
+#trie/a.cpp
 
 vtm/AppendAtomicList.cpp
 vtm/AppendOnlyLog.cpp
