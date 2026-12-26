@@ -14,6 +14,7 @@
 
 
 #include <op/common/Utils.h>
+#include <op/common/Bitset.h>
 #include <op/common/DependencyManager.h>
 #include <op/common/ftraits.h>
 #include <op/common/Exceptions.h>
@@ -46,25 +47,44 @@ namespace OP::vtm
      * - `AppendOnlyLog::open()` - open an existing file.
      */
     struct AppendOnlyMemoryPool
-        : opc::DependencyManager<
-            opc::expecting<OP::vtm::SegmentManager>(), 
-            opc::expecting<OP::utils::ThreadPool>()
-        >
     {
-        constexpr explicit AppendOnlyMemoryPool(segment_idx_t root_segment = 0) noexcept
-            : _make_new(true) 
-            , _root_segment(root_segment)
+        static std::unique_ptr<AppendOnlyMemoryPool> create_new(
+            OP::utils::ThreadPool& thread_pool,
+            OP::vtm::SegmentManager& segment_manager, 
+            FarAddress root)
         {
+            auto result = std::unique_ptr<AppendOnlyMemoryPool>(
+                new AppendOnlyMemoryPool{ thread_pool, segment_manager, root });
+            result->ensure_segment(segment_manager.segment_of(root));
+            //no need guard_t `guard_header(_header_acc);` yet
+            auto wr_block = segment_manager.accessor<Header>(root);
+            constexpr auto zero_offset =
+                OP::utils::aligned_sizeof<Header>(SegmentDef::align_c);
+            FarAddress begin_addr = result->_header_addr + zero_offset;
+            //assign new Header
+            wr_block.make_new(begin_addr, begin_addr);
+            return result;
         }
 
-        explicit AppendOnlyMemoryPool(FarAddress open_address, bool make_new = false) noexcept
-            : _make_new(make_new)
-            , _header_addr(open_address)//_root_segment - will be assigned on virtual constructor
+        static std::unique_ptr<AppendOnlyMemoryPool> open(
+            OP::utils::ThreadPool& thread_pool,
+            OP::vtm::SegmentManager& segment_manager, 
+            FarAddress root)
+            
         {
+            auto result = std::unique_ptr< AppendOnlyMemoryPool>(
+                new AppendOnlyMemoryPool{ thread_pool, segment_manager, root });
+            result->ensure_segment(segment_manager.segment_of(root));
+            auto ro_block = segment_manager.view<Header>(root);
+            auto& header = *ro_block;
+            if (!header.check_signature())
+            {
+                throw Exception(vtm::ErrorCodes::er_invalid_signature, "header signature check failed");
+            }
+            return result;
         }
 
         virtual ~AppendOnlyMemoryPool() = default;
-
 
         FarAddress root_address() const noexcept
         {
@@ -91,16 +111,13 @@ namespace OP::vtm
             using decayed_type_t = std::decay_t<arg0_t>;
             using lambda_res_t = typename ftraits_t::result_t;
 
-            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
-            auto [begin_addr, user_space_size] = segment_manager.user_space(_root_segment);
-
             guard_t top_lock(_header_acc);
-            auto header_block = segment_manager.view<Header>(begin_addr);
+            auto header_block = _segment_manager.view<Header>(_header_addr);
             auto& header = *header_block;
             //as soon A0l only grows, _end item can be cached and then checked with double-check pattern
             auto check_last = header._end;
             auto i = header._first;
-            auto current_segment = segment_manager.segment_of(i);
+            auto current_segment = _segment_manager.segment_of(i);
             ensure_segment(current_segment);
             top_lock.unlock();
 
@@ -114,18 +131,19 @@ namespace OP::vtm
                     if (i == check_last)
                         break;
                 }
-                const auto current_segment = segment_manager.segment_of(i);
+                const auto current_segment = _segment_manager.segment_of(i);
 
-                auto [this_seg_addr, user_space_size] = segment_manager.user_space(current_segment);
+                auto [this_seg_addr, user_space_size] = _segment_manager.user_space(current_segment);
                 auto last_byte_addr = this_seg_addr + user_space_size;
-
-                if(notify_prepare_next && segment_manager.offset_of(i)*10 >= 9*segment_manager.offset_of(last_byte_addr) )
-                {
+                //eval 90% of space size threshold
+                if(notify_prepare_next 
+                    && _segment_manager.offset_of(i)*10 >= 9*_segment_manager.offset_of(last_byte_addr) )
+                { // predictive segment allocation
                     ensure_segment(current_segment, ensure_hint_t::next_soon);//notify to prepare next
                     notify_prepare_next = false; //prevent next checks inside this segment
                 }
 
-                auto ro_block = segment_manager.accessor<LogEntry>(i);
+                auto ro_block = _segment_manager.accessor<LogEntry>(i);
                 auto next_offset = ro_block->_byte_size;
                 FarAddress buffer_addr = i + 
                     OP::utils::aligned_sizeof<LogEntry>(SegmentDef::align_c)
@@ -136,13 +154,13 @@ namespace OP::vtm
                 // the reference: is_const<typename remove_reference<T>::type>
                 if constexpr(std::is_const_v<std::remove_reference_t<arg0_t>>) 
                 {//arg of callback suppose const&
-                    auto buffer_view = segment_manager.view<decayed_type_t>(buffer_addr);
+                    auto buffer_view = _segment_manager.view<decayed_type_t>(buffer_addr);
                     if(!iteration_step<std::is_convertible_v<lambda_res_t, bool>>(f, *buffer_view))
                         break;
                 }
                 else
                 {//arg of callback expects modification
-                    auto wr_block = segment_manager.accessor<decayed_type_t>(buffer_addr);
+                    auto wr_block = _segment_manager.accessor<decayed_type_t>(buffer_addr);
                     if(!iteration_step<std::is_convertible_v<lambda_res_t, bool>>(f, *wr_block))
                         break;
                 }
@@ -151,7 +169,8 @@ namespace OP::vtm
                 if (i >= last_byte_addr)
                 {
                     auto next_segment = 1 + current_segment;
-                    std::tie(i, user_space_size) = segment_manager.user_space( next_segment );//query next segment
+                    std::tie(i, user_space_size) = 
+                        _segment_manager.user_space( next_segment );//query next segment
                     ensure_segment(next_segment);
                     notify_prepare_next = true; //reset checking
                 }
@@ -177,24 +196,25 @@ namespace OP::vtm
                 OP::utils::aligned_sizeof<LogEntry>(SegmentDef::align_c)
                 + byte_count
                 ;
-            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
 
             guard_t guard_header(_header_acc);
-            auto wr_block = segment_manager.accessor<Header>(_header_addr);
+            auto wr_block = _segment_manager.accessor<Header>(_header_addr);
             auto& header = *wr_block;
             assert(header.check_signature());
             auto next_addr = header._end + real_size;
             auto [end_addr, user_space_size] = 
-                segment_manager.user_space(segment_manager.segment_of(next_addr));
+                _segment_manager.user_space(_segment_manager.segment_of(next_addr));
             auto last_byte_addr = end_addr + user_space_size;
 
             ensure_hint_t ensure_hint = ensure_hint_t::no;
-            if(segment_manager.offset_of(next_addr)*10 >= 9*segment_manager.offset_of(last_byte_addr))
+            // 90%
+            if (_segment_manager.offset_of(next_addr) * 10 >= 9 * _segment_manager.offset_of(last_byte_addr))
+            {// predictive segment allocation
                 ensure_hint = ensure_hint_t::next_soon;//prepare to promote next segment
-
+            }
             if (next_addr < last_byte_addr)
             {
-                ensure_segment(segment_manager.segment_of(next_addr), ensure_hint);
+                ensure_segment(_segment_manager.segment_of(next_addr), ensure_hint);
                 header._last = header._end;
                 header._end = next_addr;
             }
@@ -202,18 +222,18 @@ namespace OP::vtm
             {
                 //some time gap can appear between last and new segment, in this case include this 
                 //tail to the last LogEntry to avoid size decoherence.
-                auto last_log_block = segment_manager.accessor<LogEntry>(header._last);
+                auto last_log_block = _segment_manager.accessor<LogEntry>(header._last);
                 LogEntry& last_log = *last_log_block;
-                auto new_segment = segment_manager.segment_of(header._last) + 1;
-                last_log._byte_size = segment_manager.offset_of(last_byte_addr) - segment_manager.offset_of(header._last);
-                auto [new_addr, new_space_size] = segment_manager.user_space(new_segment);
+                auto new_segment = _segment_manager.segment_of(header._last) + 1;
+                last_log._byte_size = _segment_manager.offset_of(last_byte_addr) - _segment_manager.offset_of(header._last);
+                auto [new_addr, new_space_size] = _segment_manager.user_space(new_segment);
                 ensure_segment(new_segment, ensure_hint);
 
                 header._end = new_addr + real_size;
                 header._last = new_addr;
             }
 
-            auto new_block = segment_manager.accessor<LogEntry>(header._last);
+            auto new_block = _segment_manager.accessor<LogEntry>(header._last);
             new_block.make_new(real_size); //construct new LogEntry
             return header._last + 
                 OP::utils::aligned_sizeof<LogEntry>(SegmentDef::align_c)
@@ -230,44 +250,22 @@ namespace OP::vtm
         {
             //`allocate` grants aligned memory allocation and `sizeof`
             auto addr = allocate(sizeof(T));
-            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
-            auto inst_block = segment_manager.accessor<T>(addr);
+            auto inst_block = _segment_manager.accessor<T>(addr);
             inst_block.make_new(std::forward<TArgs>(constructor_args)...);
             return {addr, &inst_block};
         }
 
     protected:
-        virtual void on_complete() override
+        AppendOnlyMemoryPool(
+            OP::utils::ThreadPool& thread_pool,
+            OP::vtm::SegmentManager& segment_manager,
+            FarAddress open_address) noexcept
+            : _thread_pool(thread_pool)
+            , _segment_manager(segment_manager)
+            , _header_addr(open_address)
         {
-            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
-
-            guard_t guard_header(_header_acc);
-            if(_make_new)
-            {
-                ensure_segment(_root_segment);
-                constexpr auto header_size =
-                    OP::utils::aligned_sizeof<Header>(SegmentDef::align_c);
-                if(_header_addr.is_nil())
-                    std::tie(_header_addr, std::ignore) = segment_manager.user_space(_root_segment);
-                
-                auto wr_block = segment_manager.accessor<Header>(_header_addr);
-                constexpr auto zero_offset =
-                    OP::utils::aligned_sizeof<Header>(SegmentDef::align_c);
-                FarAddress begin_addr = _header_addr + zero_offset;
-                //assign new Header
-                wr_block.make_new(begin_addr, begin_addr);
-            }
-            else
-            {
-                _root_segment = segment_manager.segment_of(_header_addr);
-                auto ro_block = segment_manager.view<Header>(_header_addr);
-                auto& header = *ro_block;
-                if (!header.check_signature())
-                {
-                    throw Exception(vtm::ErrorCodes::er_invalid_signature, "header signature check failed");
-                }
-            }
         }
+
 
     private:
 
@@ -289,7 +287,8 @@ namespace OP::vtm
         {
             using presence_t = segment_pos_t;
 
-            constexpr static std::uint32_t signature_value_c = ((((std::uint32_t{ 'A' } << 8 | '0') << 8) | 'M') << 8) | 'P';
+            constexpr static std::uint32_t signature_value_c = 
+                OP::rawbits::pack_all<std::uint32_t>( 'A', '0', 'M', 'P');
 
             const std::uint32_t _sig = signature_value_c;
 
@@ -314,7 +313,8 @@ namespace OP::vtm
 
         struct LogEntry
         {
-            static constexpr std::uint16_t signature = (std::uint16_t{ 'l' } << 8) | 'e';
+            static constexpr std::uint16_t signature = 
+                OP::rawbits::pack_all<std::uint16_t>('l', 'e');
 
             const std::uint16_t _sig = signature;
             segment_pos_t _byte_size; // this + align + buffer
@@ -332,25 +332,21 @@ namespace OP::vtm
 
         using guard_t = std::unique_lock<std::mutex>;
 
-        segment_idx_t _root_segment{};
-        bool _make_new;
         FarAddress _header_addr;
         mutable std::mutex _header_acc;
+        OP::utils::ThreadPool& _thread_pool;
+        OP::vtm::SegmentManager& _segment_manager;
 
         /** \brief create new segment if needed.
         */
         void ensure_segment(
             segment_idx_t index, ensure_hint_t predict_next = ensure_hint_t::no)
         {
-
-            auto& segment_manager = resolve<OP::vtm::SegmentManager>();
-            segment_manager.ensure_segment(index, predict_next);
+            _segment_manager.ensure_segment(index, predict_next);
 
             if (predict_next == ensure_hint_t::next_soon)
             { //95% threshold reached, start background task to prepare next segment
-                auto& thread_pool = resolve<OP::utils::ThreadPool>();
-
-                thread_pool.one_way([&segment_manager, next_index = index + 1]() {
+                _thread_pool.one_way([&segment_manager = _segment_manager, next_index = index + 1]() {
                     segment_manager.ensure_segment(next_index, ensure_hint_t::next_soon);
                 });
             }

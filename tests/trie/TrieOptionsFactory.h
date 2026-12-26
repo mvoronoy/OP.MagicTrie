@@ -20,6 +20,7 @@ namespace test::trie
     {
     public:
         [[nodiscard]] virtual std::shared_ptr<OP::trie::TrieOptions> create(
+            const char* test_file_name,
             OP::trie::OpenMode mode) = 0;
     };
 
@@ -27,9 +28,13 @@ namespace test::trie
     {
     public:
         [[nodiscard]] std::shared_ptr<OP::trie::TrieOptions> create(
+            const char* test_file_name,
             OP::trie::OpenMode mode) override
         {
             using namespace OP::vtm;
+            using namespace OP::trie;
+            using namespace OP::trie::servants;
+
             auto
                 base_segment_manager = mode == OpenMode::create
                 ? BaseSegmentManager::create_new(test_file_name, SegmentOptions().segment_size(0x110000))
@@ -59,11 +64,15 @@ namespace test::trie
     class WithTranTrieFactory : public TrieFactoryBase
     {
     public:
-        [[nodiscard]] std::shared_ptr<TrieOptions> create(
-            OpenMode mode) override
+        [[nodiscard]] std::shared_ptr<OP::trie::TrieOptions> create(
+            const char* test_file_name,
+            OP::trie::OpenMode mode) override
         {
             using namespace OP::vtm;
-            return std::shared_ptr<TrieOptions> {new OP::trie::servants::TrieOptionsImpl(test_file_name, mode)};
+            using namespace OP::trie;
+            using namespace OP::trie::servants;
+
+            return std::shared_ptr<TrieOptions> {new TrieOptionsImpl(test_file_name, mode)};
         }
     };
 

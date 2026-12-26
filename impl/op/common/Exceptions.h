@@ -154,6 +154,50 @@ namespace OP
         std::string _error_text;
     };
 
+    template <class T, class E = std::exception>
+    struct ValueOrException
+    {
+        using value_t = std::variant<T, E>;
+
+        template <class U>
+        explicit ValueOrException(U&& content)
+            : _content_holder(std::forward<U>(content))
+        {
+        }
+
+        const T& operator*() const
+        {
+            if (std::holds_alternative<E>(_content_holder))
+                throw std::get<E>(_content_holder);
+
+            return *std::get_if<T>(&_content_holder);
+        }
+
+        T& operator*()
+        {
+            if(std::holds_alternative<E>(_content_holder))
+                throw std::get<E>(_content_holder);
+
+            return *std::get_if<T>(&_content_holder);
+        }
+        
+        constexpr bool has_exception() const noexcept
+        {
+            return std::holds_alternative<E>(_content_holder);
+        }
+
+        /** 
+        * \throws Throws std::bad_variant_access if has_exception() == false.
+        */
+        const E& exception() const
+        {
+            return std::get<E>(_content_holder);
+        }
+
+    private:
+        value_t _content_holder;
+    };
+
 } //ns:OP
 
 

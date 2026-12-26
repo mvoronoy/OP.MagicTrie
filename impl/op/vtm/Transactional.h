@@ -151,10 +151,6 @@ namespace OP::vtm
 
         virtual void commit() override
         {
-            //invoke events on transaction end
-            std::unique_lock guard(_committed_subs_acc);
-            for(auto& handler: _committed_subs)
-                handler();
         }
 
         virtual std::shared_ptr<Transaction> attach_thread() override
@@ -167,15 +163,9 @@ namespace OP::vtm
             //do nothing
         }
 
-        virtual void on_committed(event_commited_t handler) override
+        virtual void on_committed(event_commited_t) override
         {
-            std::unique_lock guard(_committed_subs_acc);
-            _committed_subs.emplace_back(std::move(handler));
         }
-
-    private:
-        std::vector<event_commited_t> _committed_subs;
-        std::mutex _committed_subs_acc;
     };
 
     /** \brief RAII guard that grants pair methods Transaction::attach_thread/Transaction::detach_thread be called.

@@ -2,7 +2,7 @@
 #define _OP_TRIE_TYPEDEFS__H_
 
 #include <string>
-
+#include <op/common/StringEnforce.h>
 
 namespace OP::common
 {
@@ -25,6 +25,10 @@ namespace OP::common
         return atom_string_t{reinterpret_cast<const atom_t*>(str), n};
     }
 
-}//ns:OP
+    template <typename T>
+    using AstrEnforce = BasicStringEnforce<atom_t, T>;
+
+
+}//ns:OP::common
 
 #endif //_OP_TRIE_TYPEDEFS__H_

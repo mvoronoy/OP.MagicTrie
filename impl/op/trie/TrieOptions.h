@@ -18,6 +18,9 @@ namespace OP::trie
         };
     }
 
+    /** Stores FarAddress residence or exception */
+    using residence_t = OP::ValueOrException<vtm::FarAddress, OP::Exception>;
+
     struct TrieResidenceService : details::TrieServiceBase
     {
         template <class TKeyString, class TPayloadManager>
@@ -26,7 +29,7 @@ namespace OP::trie
         //[[nodiscard]] virtual const TrieHeader& header() const = 0;
 
         [[nodiscard]] virtual trie_version_t version() const = 0;
-        [[nodiscard]] virtual vtm::FarAddress residence(unsigned) const = 0;
+        [[nodiscard]] virtual residence_t residence(unsigned) const = 0;
         [[nodiscard]] virtual std::uint64_t count() const = 0;
         [[nodiscard]] virtual vtm::FarAddress root() const = 0;
         virtual void store_residence(vtm::FarAddress, unsigned) = 0;

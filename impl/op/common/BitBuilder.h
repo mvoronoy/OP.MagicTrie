@@ -13,6 +13,178 @@
 
 namespace OP::common
 {
+    template <class TUintIterator>
+    class BitView
+    {
+    public:
+        using byte_t = std::decay_t<decltype(*std::declval<TUintIterator>())>;
+        using byte_view_t = std::basic_string_view<byte_t>;
+        
+        template <class U>
+        friend class BitView;
+
+        BitView() = delete;
+
+        constexpr BitView(TUintIterator begin, TUintIterator end, std::uint_fast8_t uninhabited = 0) noexcept
+            : _uninhabited(uninhabited)
+            , _begin(begin)
+            , _end(end)
+        {
+        }
+
+        template <class TStr>
+        constexpr BitView(const OP::BasicStringEnforce<typename TStr::value_type, TStr>& str, std::uint_fast8_t uninhabited = 0) noexcept
+            : _uninhabited(uninhabited)
+            , _begin(str.begin())
+            , _end(str.end())
+        {
+        }
+
+        constexpr size_t size() const noexcept
+        {
+            return buffer_size() * byte_bits_c - _uninhabited;
+        }
+        
+        constexpr byte_view_t raw() const noexcept
+        {
+            return byte_view_t(_begin, _end);
+        }
+
+        /** Takes single bit from position specified.
+        * \pre argument `from` must be in the range, otherwise behavior is undefined.
+        */
+        constexpr bool take_bit(size_t from) const noexcept
+        {
+            assert(from < size());
+            const auto index = from >> 3, bit = from & 0b111;
+            auto ptr = _begin;
+            std::advance(ptr, index);
+            return *ptr & (1 << (byte_bits_c - 1 - bit));
+        }
+
+        /** Takes N bits (argument width) from the specified position.
+        * Note: out parameter shifts previous value, so result of several `take_n` to one out variable has cumulative effect: \code
+        * unsigned result = 0b10;
+        * builder.append_uint(1, 1); //builder now is "1"
+        * builder.take_n(0, 1, result); //result now == 0b101
+        * \endcode
+        * \pre `from+width` must be in the range, otherwise behavior is undefined.
+        * \pre `width` must not exceed width of destination type `T`.
+        * \pre `T` must be unsigned integer type.
+        */
+        template <class T>
+        void take_n(size_t from, size_t width, T& out) const noexcept
+        {
+            assert(width <= std::numeric_limits<T>::digits);
+            assert((from + width) <= size());
+            auto index = from >> 3, bit = byte_bits_c - 1 - (from & 0b111);
+            auto ptr = _begin;
+            std::advance(ptr, index);
+            for (; width; --width)
+            {
+                out <<= 1;
+                T curr = (*ptr >> bit) & 1; //either 0 or 1
+                out |= curr;
+                --bit; //may overflow to 0xff..ff
+                std::advance(ptr, (bit >> 3) & 1); //only for overflow case
+                bit &= 0b111;
+            }
+        }
+
+        /**
+        * Returns the number of consecutive `1`  bits, starting from the position `from`.
+        */
+        constexpr size_t sequence_width_1(size_t from) const noexcept
+        {
+            return sequence_width<false>(from);
+        }
+        /**
+        * Returns the number of consecutive `0`  bits, starting from the position `from`.
+        */
+        constexpr size_t sequence_width_0(size_t from) const noexcept
+        {
+            return sequence_width<true>(from);
+        }
+
+        template <class U>
+        constexpr bool starts_with(const BitView<U>& view) const noexcept
+        {
+
+            auto this_bit_size = size(), other_bit_size = view.size();
+            if (this_bit_size < other_bit_size) 
+                return false;
+            const auto common_size = view.complete_byte_size();//granted that `other_bit_size` <= this.size()
+            //compare aligned part of bytes
+            auto this_end = std::next(_begin, common_size);
+            auto [mism_this, mism_other] = std::mismatch(_begin, this_end, view._begin);
+            if (mism_this != this_end)
+                return false;
+            //still equals need compare by bits
+            //need handle unaligned bits more accurate
+            auto tail_bits_size = other_bit_size - (common_size)*byte_bits_c;
+            if (!tail_bits_size)
+                return true;
+            byte_t mask = ~byte_t(0) << (byte_bits_c - tail_bits_size);
+            return (*this_end & mask) == (*std::next(view._begin, common_size) & mask);
+        }
+
+    protected:
+        constexpr size_t buffer_size() const noexcept
+        {
+            return static_cast<size_t>(std::distance(_begin, _end));
+        }
+
+        constexpr inline size_t complete_byte_size() const noexcept
+        {
+            return (_uninhabited % byte_bits_c) //some unaligned bits exists
+                ? buffer_size() - 1
+                : buffer_size();
+        }
+
+        template <bool count_zeros>
+        constexpr size_t sequence_width(size_t from) const noexcept
+        {
+            assert(from <= size());
+            auto ptr = _begin;
+            std::advance(ptr, from >> 3);
+
+            size_t result = 0,
+                to_ignore = from & 0b111 // number of bits to ignore from beginning
+                ;
+            byte_t ignore_mask = static_cast<byte_t>(
+                std::numeric_limits<byte_t>::max() << (byte_bits_c - to_ignore));
+            for (;
+                ptr != _end; std::advance(ptr, 1), to_ignore = 0, ignore_mask = 0)
+            {
+                byte_t byte;
+
+                if constexpr (count_zeros)
+                {
+                    byte = ~*ptr;
+                    if (std::next(ptr) == _end)//last (may be unpad) byte
+                        byte ^= ((1 << _uninhabited) - 1);
+                }
+                else
+                    byte = *ptr;
+                byte |= ignore_mask;
+                auto n = std::countl_one(byte);
+                result += n - to_ignore;
+                if (n != byte_bits_c) //byte has zeros, stop iteration
+                {
+                    return result;
+                }
+            }
+            return result;
+        }
+
+    private:
+
+        constexpr static unsigned byte_bits_c = std::numeric_limits<byte_t>::digits;
+
+        std::uint_fast8_t _uninhabited = 0;
+        TUintIterator _begin,  _end;
+
+    };
     /** \brief Builder that allows creation of byte sequences from bits.
     *
     */
@@ -150,6 +322,11 @@ namespace OP::common
         constexpr const TByteHolder& raw() const noexcept
         {
             return _buffer;
+        }
+
+        constexpr /*BitView*/auto view() const noexcept
+        {
+            return BitView(_buffer.begin(), _buffer.end(), _uninhabited);
         }
 
         inline std::string to_string() const

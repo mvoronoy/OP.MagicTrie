@@ -491,6 +491,51 @@ namespace
 
         }
     }
+
+    void test_TrieLowerBound_ISSUE002(OP::utest::TestRuntime& tresult, std::shared_ptr<test::ChangeHistoryFactory> mem_change_history)
+    {
+        if (1 == 1)
+            return;
+        std::shared_ptr<TrieOptions> tmngr1(
+            new servants::TrieOptionsImpl(
+
+                test_file_name, OpenMode::create
+
+            ));
+        using trie_t = test_trie_t;
+
+        std::shared_ptr<trie_t> trie = trie_t::create_new(tmngr1);
+
+        //test children-only split has no data
+        auto [wpos, _] = trie->insert("index-0", 0);
+        const std::array has_common_prefix_data = {
+            "\x61\x62\x63"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x0\x5b\x47\xae\x13\xd6"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x0\xa4\xcc\xcc\xcd\x90"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x0\xa4\xe1\x47\xae\xda\x80"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x0\xb3\x99\x99\x98\xda\xc0"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x1\xa5\xc2\x8f\x5c\xd6"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x1\xa5\xcc\xcc\xcd\x90"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x1\xa5\xd7\xa\x3d\xda\x80"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x1\xab\x33\x33\x34\xda\xc0"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x2\xaa\x66\x66\x68\x90"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x2\xaa\x7a\xe1\x48\xd6"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x2\xaa\x8f\x5c\x28\xda\x80"_astr,
+            "\x69\x6e\x64\x65\x78\x2d\x30\x0\x2\xb2\xcc\xcc\xcc\xda\xc0"_astr
+        };
+        double split_value = 0.0;
+        for (const auto& key : has_common_prefix_data)
+        {
+            tresult.assert_true(trie->insert(key, split_value += 1.).second);
+        }
+        auto split_key = "index-0\x00\x01\xA5"_astr;
+        //69 6e 64 65 78 2d 30 00 01 a5
+        auto split_res = trie->lower_bound(split_key);
+        tresult.assert_true(trie->end() != split_res);
+        tresult.assert_that<equals>(*split_res, 7.0);
+    }
+
     void test_TrieLowerBound_ISSUE001(OP::utest::TestRuntime& tresult, std::shared_ptr<test::ChangeHistoryFactory> mem_change_history)
     {
         std::shared_ptr<TrieOptions> tmngr1(
@@ -1883,6 +1928,7 @@ namespace
         ////.declare("grow-after-update", test_TrieGrowAfterUpdate)
         .declare("lower_bound", test_TrieLowerBound)
         .declare("lower_bound_ISSUE001", test_TrieLowerBound_ISSUE001)
+        .declare("lower_bound_ISSUE002", test_TrieLowerBound_ISSUE002)
         .declare("prefixed-find", test_PrefixedFind)
         ////.declare("section range", test_TrieSectionRange)
         .declare("erase", test_Erase)

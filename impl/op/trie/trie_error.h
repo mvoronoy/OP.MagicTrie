@@ -24,7 +24,9 @@ namespace OP::trie
             // +5
             er_file_already_exists,
             // +6
-            er_memory_mapping
+            er_memory_mapping,
+            // +7
+            er_no_service_residence
         };
     private:
 
@@ -34,6 +36,7 @@ namespace OP::trie
         static inline std::string er_invalid_signature_str = "Trie: invalid signature";
         static inline std::string er_file_already_exists_str = "Trie: file already exists";
         static inline std::string er_memory_mapping_str = "Trie: memory mapping error";
+        static inline std::string er_no_service_residence_str = "No residence for service: ";
 
         static std::string dispatch_error_code(unsigned error_code) noexcept
         {
@@ -51,6 +54,8 @@ namespace OP::trie
                 TRIE_ERROR2_STR(er_file_already_exists)
                 // +6
                 TRIE_ERROR2_STR(er_memory_mapping)
+                // +7
+                TRIE_ERROR2_STR(er_no_service_residence)
                 default:
                     return "";
              };

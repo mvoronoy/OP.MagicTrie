@@ -62,6 +62,7 @@ namespace OP::vtm
 
         };
 
+        /** Open already existing index */
         SizeRadixRoutingIndex(OP::vtm::SegmentManager& manager, OP::vtm::AppendOnlyMemoryPool& pool, far_t root) noexcept
             : _sm(manager)
             , _pool(pool)
@@ -69,6 +70,7 @@ namespace OP::vtm
         {
         }
 
+        /** Construct index from scratch and make expected allocations */
         SizeRadixRoutingIndex(OP::vtm::SegmentManager& manager, OP::vtm::AppendOnlyMemoryPool& pool)
             : SizeRadixRoutingIndex(manager, pool, create_page(manager, pool, 0))
         {

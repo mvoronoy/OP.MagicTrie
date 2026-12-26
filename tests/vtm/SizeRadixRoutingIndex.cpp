@@ -41,16 +41,12 @@ namespace {
         OP::utils::ThreadPool threads;
         auto sm = BaseSegmentManager::create_new(seg_file_name,
             SegmentOptions().segment_size(0x110000));
-        auto& dep_graph = registry.resolve_dependencies(
-            std::ref(threads),
-            std::ref(*sm),
-            std::make_unique<AppendOnlyMemoryPool>()
-        );
 
-        auto& pool = dep_graph.get<AppendOnlyMemoryPool>();
-        auto alloc1 = pool.allocate(100);
+        auto [addr, segment] = sm->user_space(0);
+        auto pool = AppendOnlyMemoryPool::create_new(threads, *sm, addr);
+        auto alloc1 = pool->allocate(100);
 
-        auto tree = SizeRadixRoutingIndex<SimplePayload>(*sm, pool);
+        auto tree = SizeRadixRoutingIndex<SimplePayload>(*sm, *pool);
         auto reuse_res = tree.claim(100, true);
         result.assert_true(reuse_res._block_address.is_nil() && reuse_res._block == nullptr,
             "nothing to claim, result must be nil"
@@ -68,7 +64,7 @@ namespace {
         );
 
         constexpr OP::vtm::segment_pos_t large_block_c = 1ul << 16;// 2^2^2^2
-        auto large = pool.allocate(large_block_c);
+        auto large = pool->allocate(large_block_c);
         std::unordered_map<FarAddress, segment_pos_t> addr2size;
         //chop big chunk
         segment_pos_t debug_sum = 0;
@@ -116,18 +112,14 @@ namespace {
         OP::utils::ThreadPool threads;
         auto sm = BaseSegmentManager::create_new(seg_file_name,
             SegmentOptions().segment_size(0x110000));
-        auto& dep_graph = registry.resolve_dependencies(
-            std::ref(threads),
-            std::ref(*sm),
-            std::make_unique<AppendOnlyMemoryPool>()
-        );
 
-        auto& pool = dep_graph.get<AppendOnlyMemoryPool>();
+        auto [addr, segment] = sm->user_space(0);
+        auto pool = AppendOnlyMemoryPool::create_new(threads, *sm, addr);
 
-        auto tree = SizeRadixRoutingIndex<SimplePayload>(*sm, pool);
+        auto tree = SizeRadixRoutingIndex<SimplePayload>(*sm, *pool);
 
         constexpr OP::vtm::segment_pos_t large_block_c = 1ul << 16;// 2^2^2^2
-        auto large = pool.allocate(large_block_c);
+        auto large = pool->allocate(large_block_c);
 
         std::unordered_map<FarAddress, segment_pos_t> addr2size;
         //chop big chunk
@@ -183,20 +175,16 @@ namespace {
         const char seg_file_name[] = "mt-vtm.test";
         auto sm = BaseSegmentManager::create_new(seg_file_name,
             SegmentOptions().segment_size(segment_size_c));
-        auto& dep_graph = registry.resolve_dependencies(
-            std::ref(threads),
-            std::ref(*sm),
-            std::make_unique<AppendOnlyMemoryPool>()
-        );
+        
+        auto [addr, segment] = sm->user_space(0);
+        auto pool = AppendOnlyMemoryPool::create_new(threads, *sm, addr);
 
-        auto& pool = dep_graph.get<AppendOnlyMemoryPool>();
-
-        auto tree = SizeRadixRoutingIndex<SimplePayload, large_block_c>(*sm, pool);
+        auto tree = SizeRadixRoutingIndex<SimplePayload, large_block_c>(*sm, *pool);
 
         std::atomic<std::int64_t> target_sum = 0;
         std::latch synchro_start{ 1 };
 
-        auto large = pool.allocate(large_block_c); //make first allocation
+        auto large = pool->allocate(large_block_c); //make first allocation
         result.assert_that<equals>(decltype(tree)::AddStatus::ok, tree.add_block(large, large_block_c));
 
         const auto thread_proc = [&](segment_pos_t begin, segment_pos_t end) {
@@ -210,7 +198,7 @@ namespace {
                 auto claim_result = tree.claim(buffer_size, false);
                 if (!claim_result)
                 {
-                    auto r = tree.add_block(pool.allocate(large_block_c), large_block_c);
+                    auto r = tree.add_block(pool->allocate(large_block_c), large_block_c);
                     result.assert_that<equals>(
                         decltype(tree)::AddStatus::ok,
                         r
@@ -275,13 +263,9 @@ namespace {
         OP::utils::ThreadPool threads;
         auto sm = BaseSegmentManager::create_new(seg_file_name,
             SegmentOptions().segment_size(0x110000));
-        auto& dep_graph = registry.resolve_dependencies(
-            std::ref(threads),
-            std::ref(*sm),
-            std::make_unique<AppendOnlyMemoryPool>()
-        );
-
-        auto& pool = dep_graph.get<AppendOnlyMemoryPool>();
+        
+        auto [addr, segment] = sm->user_space(0);
+        auto pool = AppendOnlyMemoryPool::create_new(threads, *sm, addr);
 
         struct MinimalPayload
         {
@@ -290,9 +274,9 @@ namespace {
 
         constexpr OP::vtm::segment_pos_t min_block_c = 8;//sizeof(MinimalPayload)
         constexpr OP::vtm::segment_pos_t max_block_c = 1024;
-        auto tree = SizeRadixRoutingIndex<MinimalPayload, max_block_c>(*sm, pool);
+        auto tree = SizeRadixRoutingIndex<MinimalPayload, max_block_c>(*sm, *pool);
 
-        auto large = pool.allocate(max_block_c);
+        auto large = pool->allocate(max_block_c);
         auto chunk_maker = OP::flur::src::of_iota(large, large + max_block_c, min_block_c);
 
         //chop big chunk

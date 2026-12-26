@@ -8,12 +8,16 @@
 using namespace OP::utest;
 
 template <class Os, class T>
-void print_hex(Os& os, const T& t)
+void print_hex(Os& os, const T& t, const char *escape_octet = nullptr)
 {
     OP::raii::IoFlagGuard stream_guard(os);
     auto b = std::begin(t), e = std::end(t);
     for (; b != e; ++b)
+    {
+        if (escape_octet)
+            os << escape_octet;
         os << std::setbase(16) << std::setw(2) << std::setfill('0') << (unsigned int)(unsigned char)*b;
+    }
     os << '\n';
 }
 
@@ -22,7 +26,7 @@ namespace debug
 {
     struct prn_ustr
     {
-        std::string _buf;
+        std::string _buf, _escape;
         bool _as_hex = false;
 
         template <class TStrLike>
@@ -32,19 +36,33 @@ namespace debug
         {
         }
 
-        prn_ustr& as_hex(bool flag = true)
+        prn_ustr& as_hex(bool flag = true, const char* escape = nullptr)
         {
             _as_hex = flag;
+            _escape = escape;
             return *this;
         }
 
         friend inline std::ostream& operator << (std::ostream& os, const prn_ustr& obj)
         {
-            if( obj._as_hex )
-                print_hex(os, obj._buf);
+            if( obj._as_hex)
+                obj.print_hex(os);
             else
                 os << obj._buf;
             return os;
+        }
+    private:
+        void print_hex(std::ostream& os) const
+        {
+            OP::raii::IoFlagGuard stream_guard(os);
+            os << std::setbase(16) << std::setw(2) << std::setfill('0');
+            auto b = std::begin(_buf), e = std::end(_buf);
+            for (; b != e; ++b)
+            {
+                if (!_escape.empty())
+                    os << _escape;
+                os  << (unsigned int)(unsigned char)*b;
+            }
         }
     };
 

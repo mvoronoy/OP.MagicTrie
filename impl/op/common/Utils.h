@@ -351,6 +351,21 @@ namespace OP::utils
 
     template <class TStr>
     using view_from_str_t = std::basic_string_view<typename TStr::value_type, typename TStr::traits_type>;
-    
+
+    /** \brief Allow compiler to print diagnostic type clearly in static_assert.
+    *   For example next code cannot display right what `U` is \code
+    *   static_assert(std::is_integral_v<U>,
+    *          "There type U must be an integral");
+    *   \endcode
+    *
+    *   Instead use next: \code
+    *   static_assert(FailTypeDisclosure<U, std::is_integral_v<U> >,
+    *          "There type U must be an integral");
+    *   \endcode
+    *   In this case the compiler's error trace will explicitly print: "FailTypeDisclosure<YourActualType, false>"
+    */
+    template <typename U, bool eval>
+    concept FailTypeDisclosure = eval;
+
 } //OP::utils
 #endif //_OP_TRIE_UTILS__H_

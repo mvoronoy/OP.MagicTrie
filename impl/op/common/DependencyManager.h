@@ -26,6 +26,7 @@ namespace OP::common
 
     namespace details
     {
+        /** Introduce virtual destructor to hierarchy chain */
         struct ChainDestructible
         {
             virtual ~ChainDestructible() = default;
@@ -95,6 +96,8 @@ namespace OP::common
         {
             return std::tuple{ Wrap<std::decay_t<Tx>>{std::forward<Tx>(tx)}... };
         }
+
+
     } //ns:details
 
     /**
@@ -435,6 +438,39 @@ namespace OP::common
         return OrDefaultFactory<F>{std::forward<F>(factory)};
     }
 
+    template <class T, class Interface = T>
+    struct OrDefaultValue : Expecting<Interface>
+    {
+        using base_t = typename Expecting<Interface>::base_t;
+        using expected_t = typename base_t::expected_t;
+        constexpr static inline unsigned priority_order_c = MetaMarker::alternatives;
+
+        T _value;
+
+        template <class U>
+        constexpr explicit OrDefaultValue(U&& value) noexcept
+            : _value(std::forward<U>(value))
+        {
+        }
+
+        constexpr const expected_t& operator()() const noexcept
+        {
+            return _value;
+        }
+    };
+
+    template <class Interface, class T>
+    inline constexpr auto or_default_value(T&& value) noexcept
+    {
+        return OrDefaultValue<T, Interface>{std::forward<T>(value)};
+    }
+
+    template <class T>
+    inline constexpr auto or_default_value(T&& value) noexcept
+    {
+        return OrDefaultValue<T>{std::forward<T>(value)};
+    }
+
     /**
     * @brief Declares and resolves compile-time service dependencies.
     *
@@ -588,13 +624,37 @@ namespace OP::common
         constexpr static inline bool has_dependency_of_v = eval_dep<T>()
             ;
 
+        template<class T, class Os>
+        static Os& debug_type_print(Os& os, const char* prefix = nullptr, const char * suffix = nullptr)
+        {
+            if (prefix)
+                os << prefix;
+            os << typeid(T).name();
+            if(suffix)
+                os << suffix;
+            return os;
+        }
 
+        template<class Tuple, class Os, size_t ...Ix>
+        static Os& tuple_debug_print(Os& os, std::index_sequence<Ix...>)
+        {
+            ((debug_type_print<std::tuple_element_t<Ix, Tuple>>(os, "\t", "\n")), ...);
+            return os;
+        }
 
         template <class U>
         void alternative_assign(U*& cached_service) noexcept
         {
-            // [DEBUG]....
+            using factories_t = OP::utils::type_filter_t<TypeFactoryTypeFilter<U>, alt_class_dependencies_t>;
+            //[DEBUG]....
+            //tuple_debug_print<alt_class_dependencies_t>(
+            //    std::cout << ">>>All alternatives:>>>\n", 
+            //    std::make_index_sequence<std::tuple_size_v<alt_class_dependencies_t>>{}) << "\n";
+            //tuple_debug_print<factories_t>(
+            //    std::cout << ">>>Selected factories:>>>[" << std::boolalpha << (std::tuple_size_v<factories_t> > 0) << "]\n",
+            //    std::make_index_sequence<std::tuple_size_v<factories_t>>{}) << "\n";
             //using zeroel_t = std::tuple_element_t<0, alt_class_dependencies_t>;
+            //debug_type_print< zeroel_t>(std::cout << "Alt type selection:\n\t", nullptr, "\n");
             //std::cout << "size(alt_class_dependencies_t)=" << std::tuple_size_v<alt_class_dependencies_t> << '\n'
             //    << "order="<<zeroel_t::priority_order_c  << '\n'
             //    << "type(U)=" << typeid(std::add_pointer_t<U>).name() <<'\n'
@@ -602,9 +662,10 @@ namespace OP::common
             //    << "is_convertible=" << std::is_convertible_v<std::add_pointer_t<typename zeroel_t::expected_t>, std::add_pointer_t<U>>
             //    << "\n";
 
-            using factories_t = OP::utils::type_filter_t<TypeFactoryTypeFilter<U>, alt_class_dependencies_t>;
-            static_assert(std::tuple_size_v<factories_t> > 0,
+            static_assert(
+                OP::utils::FailTypeDisclosure<U, (std::tuple_size_v<factories_t> > 0) >,
                 "There is no rule to resolve dependency for type U");
+
             using local_factory_t = std::tuple_element_t<0, factories_t>;
             using optional_holder_t = _MapAlt2Optional<local_factory_t>;
             auto& holder = std::get<optional_holder_t>(_optional_factory_results);
@@ -622,6 +683,9 @@ namespace OP::common
         void assign_service(U*& cached_service, Tuple& known_services) noexcept
         {
             using locals_t = OP::utils::type_filter_t<ServiceSearchTypeFilter<U>, Tuple>;
+            // [DEBUG]
+            //debug_type_print<U>(std::cout, "Resolve dependencies for instance of type:", "\n");
+
             if constexpr(std::tuple_size_v<locals_t> > 0)
             { // instance already exists in service-list
                 using element_t = std::tuple_element_t<0, locals_t>;
@@ -636,6 +700,14 @@ namespace OP::common
         template <class Tuple>
         constexpr void kick(Tuple& other_services) noexcept
         {
+            // [DEBUG]....
+            //tuple_debug_print<all_dependecies_t>(
+            //    std::cout << "All types to resolve:<[\n", std::make_index_sequence<std::tuple_size_v<all_dependecies_t>>{})
+            //    << "]>\n";
+            //tuple_debug_print<alt_class_dependencies_t>(
+            //    std::cout << "Alternatives available:<[\n", std::make_index_sequence<std::tuple_size_v<alt_class_dependencies_t>>{})
+            //    << "]>\n";
+
             unsigned assigned = 0;
             std::apply([&](auto*& ...cached_service) {
                 (assign_service(cached_service, other_services), ...);
@@ -667,16 +739,15 @@ namespace OP::common
         * @tparam U Requested service interface.
         * @return Reference to the resolved service implementation.
         */
+        //template <class U>
+        //constexpr U& resolve() noexcept
+        //{
+        //    return *std::get<std::add_pointer_t<U>>(_local_services);
+        //}
         template <class U>
-        constexpr U& resolve() noexcept
+        constexpr U& resolve() const noexcept
         {
-            return *std::get< std::add_pointer_t<U>>(_local_services);
-        }
-
-        template <class U>
-        constexpr const U& resolve() const noexcept
-        {
-            return *std::get< std::add_pointer_t<U>>(_local_services);
+            return *std::get<std::add_pointer_t<U>>(_local_services);
         }
 
     protected:

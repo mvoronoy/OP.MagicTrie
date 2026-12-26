@@ -48,7 +48,7 @@ namespace
             for (auto value : cases)
             {
                 TestBitBuilder current;
-                real_presentation_t::decompose(current, value);
+                real_presentation_t::to_lexicographic(current, value);
                 std::string image = current.to_string();
                 tresult.assert_that<less>(prev_image, image);
                 tresult.assert_that<less>(prev, current);
@@ -82,7 +82,7 @@ namespace
             for (auto x : scope)
             {
                 TestBitBuilder bb1;
-                real_presentation_t::decompose(bb1, x);
+                real_presentation_t::to_lexicographic(bb1, x);
                 tresult.debug() << bb1.to_string() << "\n";
                 real_t v;
                 real_presentation_t::take_real(bb1, 0, v);

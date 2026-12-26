@@ -201,6 +201,25 @@ namespace OP::rawbits
         return count_bits(target, std::make_index_sequence<N>());
     }
 
+    /** \brief compact sequence of char-like to the return type `R` by multiple call `(R << 8 | Cx)...` operation. 
+    * Example: \code
+    *   std::cout << std::hex << pack_all<std::uint32>('A', 'b', '0') << '\n'; // prints: 416230
+    *  \endcode
+    */
+    template <typename R, typename  ... Cx>
+    constexpr R pack_all(Cx ... c) noexcept
+    {
+        static_assert(
+            std::numeric_limits<R>::digits >= (std::numeric_limits<std::make_unsigned_t<Cx> >::digits +...),
+            "Sequence of characters overflows result type R"
+        );
+        R result = 0;
+        auto step = [&](auto ch){ 
+            result = (result << std::numeric_limits< std::make_unsigned_t<decltype(ch)> >::digits) | ch; 
+        };
+        ((step(c)),...);
+        return result;
+    }
 
 }//ns:OP::rawbits
 

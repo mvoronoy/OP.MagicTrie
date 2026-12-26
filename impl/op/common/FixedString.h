@@ -50,7 +50,7 @@ namespace OP
 
 
     template <class TChar>
-    using FixedStringView = std::basic_string_view<TChar>;
+    using FixedStringView = std::basic_string_view<TChar, std::char_traits<TChar>>;
 
     template <class Policy>
     class FixedString
@@ -104,6 +104,7 @@ namespace OP
         using const_iterator = const_pointer;//LegacyRandomAccessIterator, contiguous_iterator, and ConstexprIterator to const value_type
         using reverse_iterator = std::reverse_iterator<iterator>;
         using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+        using traits_type = std::char_traits<inner_char_t>;
 
         using view_t = FixedStringView<value_type>;
 
@@ -130,6 +131,16 @@ namespace OP
             RANGE_SAFE_BUF(count + 1) value_type* dest = _buffer;
             for (; count; --count) //plays role of +1
                 dest[count] = static_cast<value_type>(arg[count - 1]);
+        }
+
+        template <std::forward_iterator TByteIter>
+        constexpr FixedString(TByteIter begin, TByteIter end) noexcept(use_noexcept_c)
+            : _buffer{ 0 }
+        {
+            auto& count = _buffer[0];
+            for (; (begin != end) && (count < capacity_c); ++begin)
+                _buffer[++count] = static_cast<value_type>(*begin);
+            enforce_value(count <= capacity_c, count, err_exceed_limit);
         }
 
         template <class StringLike>
@@ -534,7 +545,7 @@ namespace OP
         }
 #ifdef OP_CPP20_FEATURES
         // note! operator less follows compatibility with std::string instead of lexico-compare
-        constexpr auto operator <=> (const FixedString& other) const noexcept
+        constexpr auto operator <=> (const OP::CharContiguousRange<inner_char_t> auto& other) const noexcept
         {
             return std::lexicographical_compare_three_way(
                 begin(), end(), other.begin(), other.end());

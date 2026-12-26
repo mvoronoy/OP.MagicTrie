@@ -178,10 +178,56 @@ namespace
         }
     }
 
+    void test_bb_view(OP::utest::TestRuntime& tresult)
+    {
+        using namespace OP;
+        using namespace OP::common;
+        using ufstr_t = FixedString<fix_str_policy_noexcept<std::uint8_t, 64>>;
+
+        {//empty must satisfy `starts_with`
+            BitBuilder< ufstr_t> bb_alt1, bb_alt2;
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+        }
+        {
+            BitBuilder< ufstr_t> bb_alt1, bb_alt2;
+            bb_alt1.append_0();
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()), "Empty string is a beggining of any other string");
+            tresult.assert_false(bb_alt2.view().starts_with(bb_alt1.view()));
+            bb_alt2.append_1();
+            tresult.assert_false(bb_alt1.view().starts_with(bb_alt2.view()));
+            tresult.assert_false(bb_alt2.view().starts_with(bb_alt1.view()));
+        }
+
+        {
+            BitBuilder< ufstr_t> bb_alt1, bb_alt2;
+            bb_alt1.append_1();
+            bb_alt2.append_1();
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+        }
+        {
+            BitBuilder< ufstr_t> bb_alt1, bb_alt2;
+            bb_alt1.append_0();
+            bb_alt2.append_0();
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+            bb_alt1.append_uint(~unsigned{0});
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+            bb_alt2.append_1();
+            bb_alt2.append_1();
+            bb_alt2.append_1();
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+            //4-bits so far in bb_alt2
+            bb_alt2.append_uint(~unsigned{ 0 }, 5);
+            tresult.assert_true(bb_alt1.view().starts_with(bb_alt2.view()));
+            tresult.assert_false(bb_alt2.view().starts_with(bb_alt1.view()));
+        }
+
+    }
+
     static auto& module_suite = OP::utest::default_test_suite("BitBuilder")
         .declare("general", test_bb)
         .declare("count_1", test_bb_count_1)
         .declare("count_0", test_bb_count_0)
         .declare("alt-type", test_bb_alt_type)
+        .declare("view", test_bb_view)
     ;
 } //ns:

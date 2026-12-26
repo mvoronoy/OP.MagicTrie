@@ -284,14 +284,6 @@ namespace OP
             
 
 
-    struct IndexedConstructor
-    {
-        size_t _type_index;
-        constexpr explicit IndexedConstructor(size_t type_index)
-            : _type_index(type_index)
-        {}
-    };
-
     /**
      * \brief Similar to MemBuf creates object in internal memory buffer, but allows specifying 
      *   multiple possible implementations of a single interface
@@ -438,13 +430,12 @@ namespace OP
         }
         
         /** Construct in-place type `U` on condition `U` is one of the `Tx`...
+         * if instance already contains a value before the call, the contained value 
+         * is destroyed.
          * \tparam in-place type `U` must be one of enumerated in this class declarations.
          * \tparam Args argument of constructor `U`
-         * \throws std::runtime_error when container already owns an instance (#destroy it first).
          * \return instance of U& that can be ignored or used to after-construction access to 
-         *      implementation specific details. For example: \code
-         *      
-         *      \endcode
+         *      implementation specific details. 
          */
         template <class U, class ...Args>
         [[maybe_unused]] U& construct(Args&& ...arg)
@@ -515,5 +506,5 @@ namespace OP
         
     };
 
-}//ns:contata5::common
+}//ns:OP
 #endif //_OP_COMMON_STACKALLOC__H_

@@ -69,6 +69,11 @@ namespace OP
        template <typename T>
        using WstringEnforce = BasicStringEnforce<typename std::wstring::value_type, T>;
 
+       template <typename T, typename TExpectingChar>
+       concept CharContiguousRange = 
+           std::ranges::contiguous_range<T> && 
+           std::same_as<std::ranges::range_value_t<T>, TExpectingChar>;
+
 } //ns:OP
 
 
